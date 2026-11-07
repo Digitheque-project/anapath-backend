@@ -38,9 +38,11 @@ export class PrescriptionRealtimeService
     private readonly authServiceToken: AuthServiceTokenService,
     configService?: ConfigService,
   ) {
+    // Toujours par la passerelle du CHU (comme tous les appels de ce service) :
+    // elle relaie le temps réel du service Prescription sur /prescriptions/socket.io.
     this.baseUrl = (
-      configService?.get<string>('PRESCRIPTION_SERVICE_URL') ??
-      process.env.PRESCRIPTION_SERVICE_URL ??
+      configService?.get<string>('GATEWAY_URL') ??
+      process.env.GATEWAY_URL ??
       ''
     ).replace(/\/$/, '');
     this.enabled =
@@ -75,6 +77,7 @@ export class PrescriptionRealtimeService
   private connect(): void {
     const url = `${this.baseUrl}/notifications`;
     this.socket = io(url, {
+      path: '/prescriptions/socket.io',
       transports: ['websocket'],
       // Fonction (pas objet figé) : appelée à chaque tentative de connexion/reconnexion,
       // garantit un token toujours frais sans avoir à recréer le socket.
