@@ -474,17 +474,14 @@ export class AnapathService {
     const prescripteurId =
       typeof metadata.prescripteurId === 'string' ? metadata.prescripteurId : undefined;
 
-    // Nom saisi dans le formulaire, sinon celui du compte prescripteur, sinon
-    // le médecin saisi à l'Accueil (externe, numéro ONM) ; jamais un identifiant.
-    const saisi = dto.prescripteurSignature?.trim();
+    // Prescripteur non modifiable : nom du compte prescripteur, sinon le médecin
+    // saisi à l'Accueil (externe, numéro ONM) ; jamais un identifiant.
     const nomManuel =
       typeof metadata.nomMedecinPrescripteur === 'string' ? metadata.nomMedecinPrescripteur.trim() : '';
     const [prescripteurNom, preleveurNom, preleveurUser] = await Promise.all([
-      saisi
-        ? saisi
-        : typeof metadata.prescripteurNom === 'string' && metadata.prescripteurNom.trim()
-          ? metadata.prescripteurNom
-          : nomManuel || this.userServiceClient.getUserNameById(token ?? '', prescripteurId),
+      typeof metadata.prescripteurNom === 'string' && metadata.prescripteurNom.trim()
+        ? metadata.prescripteurNom
+        : nomManuel || this.userServiceClient.getUserNameById(token ?? '', prescripteurId),
       this.userServiceClient.getUserName(token ?? ''),
       this.userServiceClient.getUser(token ?? ''),
     ]);

@@ -77,6 +77,15 @@ export class NotificationsGateway
     }
   }
 
+  /**
+   * Temps réel des écrans : un examen ou une demande a changé — tous les postes
+   * connectés (salon « anapath ») rechargent leur page. Rien de confidentiel :
+   * seulement le type, l'identifiant et le statut.
+   */
+  emitMiseAJour(info: { type: 'examen' | 'demande'; id: string | null; statut?: string | null }): void {
+    this.server?.to('anapath').emit('anapath:maj', info);
+  }
+
   /** Émet `notification:new` vers les groupes de destinataires (ou tous si aucun). */
   async emitNotificationCreated(notification: unknown): Promise<void> {
     const groups = notificationRecipientGroups(notification);

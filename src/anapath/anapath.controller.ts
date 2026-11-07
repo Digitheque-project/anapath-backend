@@ -470,7 +470,8 @@ export class AnapathController {
 
     const info = (examen?.patientInfo as any) ?? null;
 
-    let patientName = patientId || '—';
+    // Jamais l'identifiant à l'écran : nom déjà connu, sinon libellé neutre.
+    let patientName = (n.metadata?.patientName as string) || 'Patient non identifié';
     if (info?.nom) {
       patientName =
         this.accueilClient.buildNomComplet(info) || patientName;
@@ -704,10 +705,13 @@ export class AnapathController {
 
     const title =
       phase === 'arrival' ? '🚨 NOUVEL EXAMEN STAT' : '🚨 ALERTE STAT';
+    // Nom du patient (jamais son identifiant) : examen accepté, sinon la
+    // demande en attente et l'Accueil.
+    const patientName = await this.nomPatientAlerte(body);
     const message =
       phase === 'arrival'
-        ? `Nouvel examen STAT (TRES URGENT) arrivé - Patient ${body.patientId ?? ''} — délai de 30 min`
-        : `Il reste 5 minutes pour l'examen STAT ${body.anapathId ?? ''} - Patient ${body.patientId ?? ''}`;
+        ? `Nouvel examen STAT (TRES URGENT) arrivé - ${patientName} — délai de 30 min`
+        : `Il reste 5 minutes pour l'examen STAT ${body.anapathId ?? ''} - ${patientName}`;
     await this.notificationService.createNotification({
       type: 'STAT_ALERT',
       title,
@@ -717,12 +721,32 @@ export class AnapathController {
       metadata: {
         anapathId: body.anapathId,
         patientId: body.patientId,
+        patientName,
         requestId: body.requestId,
         phase,
         timestamp: new Date().toISOString(),
       },
     });
     return { success: true };
+  }
+
+  /** Nom affiché du patient d'une alerte STAT ; « Patient non identifié » si introuvable. */
+  private async nomPatientAlerte(body: { anapathId?: string; patientId?: string; requestId?: string }): Promise<string> {
+    try {
+      const examen: any = body.anapathId ? await this.anapathService.findByAnapathId(body.anapathId) : null;
+      if (examen?.patientInfo?.nom) return this.accueilClient.buildNomComplet(examen.patientInfo);
+      const demande: any = body.requestId ? await this.notificationService.findOne(body.requestId) : null;
+      const patientId = body.patientId ?? examen?.patientId ?? demande?.metadata?.patientId;
+      const chuId = examen?.metadata?.chuId ?? demande?.metadata?.chuId;
+      if (patientId && chuId) {
+        const patient = await this.accueilClient.getPatient(String(patientId), String(chuId));
+        const nom = patient ? this.accueilClient.buildNomComplet(patient) : '';
+        if (nom) return nom;
+      }
+    } catch {
+      // Accueil indisponible : libellé neutre, jamais l'identifiant.
+    }
+    return 'Patient non identifié';
   }
 
   @Permissions('anapath:read')
