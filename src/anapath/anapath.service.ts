@@ -725,7 +725,8 @@ export class AnapathService {
       urgence: prescription.urgence,
       alertes: prescription.alertes,
       chuNom: prescription.chuNom ?? prescription.chu?.nom ?? chuNom ?? null,
-      serviceNom: prescription.serviceNameSource ?? serviceNom ?? null,
+      // Résolu depuis serviceIdSource d'abord : le nom transmis peut être celui du destinataire.
+      serviceNom: serviceNom ?? prescription.serviceNameSource ?? null,
     };
   }
 
