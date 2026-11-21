@@ -21,6 +21,7 @@ import { NotificationService } from '../notification/notification.service';
 import { NotificationType } from '../notification/dto/receive-notification.dto';
 import { AuthServiceTokenService } from '../common/clients/auth-service-token.service';
 import * as crypto from 'crypto';
+import { RattrapageStatuts, statutARenvoyer } from '../common/rattrapage-statut';
 
 const ANAPATH_SERVICE_ID =
   process.env.ANAPATH_SERVICE_ID ?? '';
@@ -42,6 +43,8 @@ export type AnapathRequestResponse = AnapathRequest & {
 
 @Injectable()
 export class AnapathService {
+  /** Rattrapage des statuts non arrivés au service Prescription (échecs espacés). */
+  private readonly rattrapage = new RattrapageStatuts();
   /** Cache court (5 min) des services par CHU — évite un appel /services par prescription au pull. */
   private readonly servicesByChu = new Map<string, { at: number; list: any[] }>();
   /** Cache court (5 min) du nom de service par serviceId (résolution directe service-service). */
@@ -980,7 +983,58 @@ export class AnapathService {
     for (const prescription of prescriptions) {
       notificationsCreees += await this.creerNotificationsPourNouvellesDemandes(prescription, token);
     }
+    await this.rattraperStatuts(prescriptions, token);
     return { prescriptions: prescriptions.length, notificationsCreees };
+  }
+
+  /**
+   * Rattrapage : une demande dont le statut local est en avance sur celui du
+   * service Prescription (envoi échoué, ou fait sans jeton utilisateur) est
+   * renvoyée avec le jeton de service. Un statut distant final n'est jamais modifié.
+   */
+  private async rattraperStatuts(prescriptions: AnapathPrescription[], token: string): Promise<void> {
+    const distants = new Map<string, { prescriptionId: string; statut?: string }>();
+    for (const p of prescriptions) {
+      for (const d of p.demandes ?? []) {
+        if (d.id) distants.set(d.id, { prescriptionId: p.id, statut: d.statut });
+      }
+    }
+    if (!distants.size) return;
+    const locales = await this.anapathRepository.find({
+      where: { demandeId: In([...distants.keys()]) },
+      select: ['id', 'demandeId', 'prescriptionId', 'statut', 'motifAnnulation'],
+    });
+    for (const l of locales) {
+      const distant = distants.get(l.demandeId);
+      if (!distant) continue;
+      const statut = statutARenvoyer(
+        l.statut,
+        distant.statut,
+        [
+          Statut.CREEE,
+          Statut.EN_ATTENTE,
+          Statut.EN_ATTENTE_DIAGNOSTIC,
+          Statut.EN_COURS,
+          Statut.EN_ATTENTE_PATHOLOGUE,
+          Statut.EN_ATTENTE_VALIDATION,
+          Statut.VALIDE,
+          Statut.ARCHIVE,
+        ],
+        [Statut.VALIDE, Statut.ARCHIVE, Statut.ANNULEE, 'REFUSEE'],
+      );
+      if (!statut) continue;
+      const cle = `${l.demandeId}:${statut}`;
+      if (!this.rattrapage.peutTenter(cle)) continue;
+      const ok = await this.prescriptionClient.updateDemandeStatut(
+        token,
+        l.prescriptionId || distant.prescriptionId,
+        l.demandeId,
+        statut,
+        statut === Statut.ANNULEE ? l.motifAnnulation || 'Annulée' : undefined,
+      );
+      this.rattrapage.resultat(cle, ok);
+      if (ok) console.log(`Rattrapage : statut ${statut} renvoyé pour la demande ${l.demandeId}`);
+    }
   }
 
   /**
