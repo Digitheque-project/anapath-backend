@@ -874,9 +874,10 @@ export class AnapathController {
 
   private fallbackPatient(examen: any) {
     return {
-      nom: examen.patientId,
+      // Jamais l'identifiant technique à la place du nom (28/11/2026).
+      nom: 'Patient non identifié',
       prenom: '',
-      nomComplet: examen.patientId,
+      nomComplet: 'Patient non identifié',
       age: null,
       sexe: null,
       dateNaissance: null,
