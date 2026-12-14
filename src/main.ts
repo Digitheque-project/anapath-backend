@@ -7,6 +7,7 @@ import { resolveAnapathIdentity } from './config/identity';
 import { Utf8Interceptor } from './common/interceptors/utf8.interceptor';
 import { Utf8Pipe } from './common/pipes/utf8.pipe';
 import { getCorsOrigins } from './common/cors-origins';
+import { NomsPatientsInterceptor } from './common/noms-patients.interceptor';
 
 async function bootstrap() {
   // Identité Anapath lue dans le registre AVANT de charger les modules : plusieurs
@@ -14,6 +15,8 @@ async function bootstrap() {
   await resolveAnapathIdentity();
   const { AppModule } = await import('./app.module');
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // Nom du patient lu en temps réel à l'Accueil (aucune copie fiable ici).
+  app.useGlobalInterceptors(new NomsPatientsInterceptor());
 
   // Relève la limite du body (défaut 100 Ko) : les photos de profil envoyées en
   // base64 dépassent facilement cette limite.
