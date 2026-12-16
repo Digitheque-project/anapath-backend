@@ -37,9 +37,12 @@ export const REGLES_COMMUNES: RegleNom[] = [
   { id: 'patientId', champs: { patientNom: '{nom}', patientPrenom: '{prenom}' }, siPresent: 'patientPrenom' },
   { id: 'patientId', champs: { patientNom: '{prenom} {nom}' }, siPresent: 'patientNom', siAbsent: 'patientPrenom' },
   { id: 'patientId', champs: { patientLastName: '{nom}', patientFirstName: '{prenom}' }, siPresent: 'patientLastName' },
-  { id: 'patientId', champs: { 'patientInfo.nom': '{nom}', 'patientInfo.prenom': '{prenom}' }, siPresent: 'patientInfo' },
+  { id: 'patientId', champs: { 'patientInfo.nom': '{nom}', 'patientInfo.prenom': '{prenom}', 'patientInfo.nomComplet': '{nom} {prenom}' }, siPresent: 'patientInfo' },
   { id: 'patientId', champs: { 'patient.nom': '{nom}', 'patient.prenom': '{prenom}' }, siPresent: 'patient' },
   { id: 'id', champs: { nom: '{nom}', prenom: '{prenom}' }, siPresent: 'prenom' },
+  // Nom complet calculé à partir d'une ancienne copie (16/12/2026 : ancien nom resté affiché à l'Anapath).
+  { id: 'id', champs: { nomComplet: '{nom} {prenom}' }, siPresent: 'nomComplet' },
+  { id: 'patientId', champs: { nomComplet: '{nom} {prenom}' }, siPresent: 'nomComplet' },
   { id: 'numeroDossier', champs: { nom: '{nom}', prenom: '{prenom}' }, siPresent: 'prenom' },
 ];
 

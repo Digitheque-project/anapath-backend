@@ -734,7 +734,7 @@ export class AnapathController {
   private async nomPatientAlerte(body: { anapathId?: string; patientId?: string; requestId?: string }): Promise<string> {
     try {
       const examen: any = body.anapathId ? await this.anapathService.findByAnapathId(body.anapathId) : null;
-      if (examen?.patientInfo?.nom) return this.accueilClient.buildNomComplet(examen.patientInfo);
+      if (examen?.patientId) return await this.anapathService.nomPatientActuel(examen.patientId, examen.patientInfo);
       const demande: any = body.requestId ? await this.notificationService.findOne(body.requestId) : null;
       const patientId = body.patientId ?? examen?.patientId ?? demande?.metadata?.patientId;
       const chuId = examen?.metadata?.chuId ?? demande?.metadata?.chuId;

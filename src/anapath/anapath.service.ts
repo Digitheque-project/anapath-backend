@@ -1,3 +1,4 @@
+import { formaterNom, nomsPatients } from '../common/noms-patients.interceptor';
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
@@ -263,11 +264,7 @@ export class AnapathService {
   ): Promise<void> {
     try {
       const saisiPar = await this.userServiceClient.getUserName(token ?? '');
-      const info = (request.patientInfo ?? {}) as Record<string, any>;
-      const nomPatient =
-        this.accueilClient.buildNomComplet(info) ||
-        (typeof info.nom === 'string' ? info.nom : '') ||
-        request.patientId;
+      const nomPatient = await this.nomPatientActuel(request.patientId, request.patientInfo);
 
       const existante = await this.notificationService.findActiveByAnapathId(
         request.anapathId,
@@ -562,11 +559,7 @@ export class AnapathService {
     }
     // Notification destinée au pathologiste : nom du patient, type d'examen et
     // service demandeur, avec le message « Prêt pour passer l'examen ».
-    const info = (request.patientInfo ?? {}) as Record<string, any>;
-    const nomPatient =
-      this.accueilClient.buildNomComplet(info) ||
-      (typeof info.nom === 'string' ? info.nom : '') ||
-      request.patientId;
+    const nomPatient = await this.nomPatientActuel(request.patientId, request.patientInfo);
     await this.notificationService.createNotification({
       type: NotificationType.EXAMEN_TECHNIQUE_TERMINE,
       title: `Prêt pour passer l'examen — ${nomPatient}`,
@@ -1112,10 +1105,7 @@ export class AnapathService {
       }
     }
 
-    const nomPatient =
-      (saved.patientInfo
-        ? this.accueilClient.buildNomComplet(saved.patientInfo)
-        : '') || saved.patientId;
+    const nomPatient = await this.nomPatientActuel(saved.patientId, saved.patientInfo);
     await this.prescriptionClient.updateDemandeStatut(
       token,
       notification.metadata?.prescriptionId,
@@ -1270,6 +1260,23 @@ export class AnapathService {
     }
     return { success: true, id: created.id };
   }
+  /**
+   * Nom actuel du patient, lu à l'Accueil (seule source du nom) ; l'ancienne
+   * copie gardée dans patientInfo ne sert qu'en secours si l'Accueil ne répond pas.
+   */
+  async nomPatientActuel(patientId: string | null | undefined, info?: any): Promise<string> {
+    if (patientId) {
+      try {
+        const p = (await nomsPatients([patientId])).get(patientId);
+        if (p && (p.nom || p.prenom)) return formaterNom('{nom} {prenom}', p);
+      } catch {
+        // Accueil indisponible : repli sur la copie locale.
+      }
+    }
+    const repli = info ? this.accueilClient.buildNomComplet(info) : '';
+    return repli || 'Patient non identifié';
+  }
+
 }
 
 function formatTimeSince(date: Date): string {
@@ -1281,4 +1288,5 @@ function formatTimeSince(date: Date): string {
   );
   if (jours > 0) return `${jours}j ${heures}h`;
   return `${heures}h`;
+
 }
