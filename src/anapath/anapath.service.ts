@@ -1,5 +1,5 @@
 import { formaterNom, nomsPatients } from '../common/noms-patients.interceptor';
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { Cron } from '@nestjs/schedule';
@@ -433,9 +433,13 @@ export class AnapathService {
     id: string,
     dto: UpdateResultatDto,
     token?: string,
+    estPathologiste = false,
   ): Promise<AnapathRequestResponse> {
     const request = await this.findOneEntity(id);
     const statutAvant = request.statut;
+    if ((request.statut === Statut.VALIDE || request.statut === Statut.ARCHIVE) && !estPathologiste) {
+      throw new ForbiddenException('Compte rendu validé : seule la correction par le pathologiste est permise');
+    }
 
     if (dto.resultatDetails !== undefined) request.resultatDetails = dto.resultatDetails;
     if (dto.resultatConclusion !== undefined) request.resultatConclusion = dto.resultatConclusion;

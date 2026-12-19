@@ -990,7 +990,11 @@ export class AnapathController {
     if (!autorise) {
       throw new ForbiddenException('Saisie du résultat réservée aux secrétaires et au pathologiste');
     }
-    return this.anapathService.updateResultat(id, dto, token);
+    // Compte rendu déjà validé : seul le pathologiste peut le corriger
+    // (19/12/2026) — la version corrigée remplace l'ancienne.
+    const estPathologiste =
+      /patholog/i.test(user.roleName ?? '') || user.permissions.includes('anapath:validate');
+    return this.anapathService.updateResultat(id, dto, token, estPathologiste);
   }
 
   @Permissions('anapath:update')
