@@ -96,6 +96,17 @@ export class AnapathRequest {
   @Column({ type: 'jsonb', nullable: true })
   examenTechnique: Record<string, unknown> | null;
 
+  // Examen macroscopique — fait par le technicien AVANT l'examen technique,
+  // pour tous les types d'examens (CHU, 19/12/2026).
+  @Column({ type: 'jsonb', nullable: true })
+  examenMacroscopique: Record<string, unknown> | null;
+
+  // Historique des retours en arrière (recoupe, reprélèvement) et des
+  // relectures : chaque action ajoute une entrée avec l'état d'avant
+  // (comptes rendus compris). Rien n'est jamais effacé ni modifié.
+  @Column({ type: 'jsonb', nullable: true })
+  historique: Record<string, unknown>[] | null;
+
   // Diagnostic cytoponction — rempli et validé par le pathologiste avant
   // l'examen technique (site prélevé, organe, fixation). Lecture seule ensuite.
   @Column({ type: 'jsonb', nullable: true })

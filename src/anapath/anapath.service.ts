@@ -437,8 +437,11 @@ export class AnapathService {
   ): Promise<AnapathRequestResponse> {
     const request = await this.findOneEntity(id);
     const statutAvant = request.statut;
-    if ((request.statut === Statut.VALIDE || request.statut === Statut.ARCHIVE) && !estPathologiste) {
-      throw new ForbiddenException('Compte rendu validé : seule la correction par le pathologiste est permise');
+    void estPathologiste;
+    // Compte rendu validé : jamais modifié (CHU, 20/12/2026). Une correction
+    // passe par la relecture, qui écrit une deuxième version.
+    if (request.statut === Statut.VALIDE || request.statut === Statut.ARCHIVE) {
+      throw new ForbiddenException('Compte rendu validé : passez par la relecture pour écrire une nouvelle version');
     }
 
     if (dto.resultatDetails !== undefined) request.resultatDetails = dto.resultatDetails;
@@ -446,7 +449,7 @@ export class AnapathService {
 
     const hasContent =
       (request.resultatDetails ?? '').trim() !== '' || (request.resultatConclusion ?? '').trim() !== '';
-    if (hasContent && request.statut !== Statut.VALIDE && request.statut !== Statut.ARCHIVE) {
+    if (hasContent) {
       request.statut = Statut.EN_ATTENTE_VALIDATION;
     }
 
@@ -543,6 +546,10 @@ export class AnapathService {
       );
     }
 
+    if (!request.examenMacroscopique) {
+      throw new BadRequestException("L'examen macroscopique doit être validé avant l'examen technique");
+    }
+
     const [technicienNom, technicienUser] = await Promise.all([
       this.userServiceClient.getUserName(token ?? ''),
       this.userServiceClient.getUser(token ?? ''),
@@ -578,6 +585,200 @@ export class AnapathService {
       },
     });
     return this.toResponse(saved);
+  }
+
+  /**
+   * Valide l'examen macroscopique (technicien) : première étape du travail
+   * technique, pour tous les types d'examens. La demande reste EN_COURS et
+   * passe à l'examen technique.
+   */
+  async validerExamenMacroscopique(
+    id: string,
+    dto: UpdateExamenTechniqueDto,
+    token?: string,
+  ): Promise<AnapathRequestResponse> {
+    const request = await this.findOneEntity(id);
+    if (request.statut !== Statut.EN_COURS) {
+      throw new BadRequestException("L'examen macroscopique se fait pendant l'examen en cours");
+    }
+    if (request.examenMacroscopique) {
+      throw new BadRequestException('Examen macroscopique déjà validé');
+    }
+    const compteRendu = (dto.compteRendu ?? '').trim();
+    if (!compteRendu) {
+      throw new BadRequestException("Compte rendu d'examen macroscopique requis avant validation");
+    }
+    if (request.typeExamen === 'FCV_PAP' && !request.examenSpeculum) {
+      throw new BadRequestException(
+        "L'examen au spéculum doit être validé avant l'examen macroscopique pour un FCV / Pap test",
+      );
+    }
+    const [nom, user] = await Promise.all([
+      this.userServiceClient.getUserName(token ?? ''),
+      this.userServiceClient.getUser(token ?? ''),
+    ]);
+    request.examenMacroscopique = {
+      compteRendu,
+      validatedByUserId: user?.id ?? user?.userId ?? null,
+      validatedByName: nom ?? null,
+      validatedAt: new Date().toISOString(),
+    };
+    const saved = await this.anapathRepository.save(request);
+    return this.toResponse(saved);
+  }
+
+  /** État complet d'une demande avant un retour en arrière ou une relecture. */
+  private photographier(request: AnapathRequest): Record<string, unknown> {
+    return {
+      statut: request.statut,
+      examenSpeculum: request.examenSpeculum ?? null,
+      examenMacroscopique: request.examenMacroscopique ?? null,
+      examenTechnique: request.examenTechnique ?? null,
+      resultatDetails: request.resultatDetails ?? null,
+      resultatConclusion: request.resultatConclusion ?? null,
+      validatedByName: request.validatedByName ?? null,
+      validatedBySignature: request.validatedBySignature ?? null,
+      validatedAt: request.validatedAt ?? null,
+    };
+  }
+
+  private async ajouterHistorique(
+    request: AnapathRequest,
+    action: 'RECOUPE' | 'REPRELEVEMENT' | 'RELECTURE',
+    token: string | undefined,
+    extra: Record<string, unknown>,
+  ): Promise<string | null> {
+    const par = await this.userServiceClient.getUserName(token ?? '');
+    request.historique = [
+      ...(Array.isArray(request.historique) ? request.historique : []),
+      { action, date: new Date().toISOString(), par: par ?? null, ...extra, avant: this.photographier(request) },
+    ];
+    return par;
+  }
+
+  private viderCompteRendu(request: AnapathRequest): void {
+    request.resultatDetails = null as unknown as string;
+    request.resultatConclusion = null as unknown as string;
+    request.validatedAt = null as unknown as Date;
+    request.validatedByName = null;
+    request.validatedBySignature = null as unknown as string;
+    request.validatedByUserId = null as unknown as string;
+    request.validationHash = null as unknown as string;
+    request.signedHash = null as unknown as string;
+    this.syncResultatFields(request);
+  }
+
+  private exigerRetourPossible(request: AnapathRequest): void {
+    const permis: Statut[] = [
+      Statut.EN_ATTENTE_PATHOLOGUE,
+      Statut.EN_ATTENTE_VALIDATION,
+      Statut.VALIDE,
+      Statut.ARCHIVE,
+    ];
+    if (!permis.includes(request.statut)) {
+      throw new BadRequestException("Retour en arrière possible seulement à l'étape du compte rendu ou à la relecture");
+    }
+  }
+
+  /**
+   * Recoupe (médecin, au compte rendu ou à la relecture) : l'examen repart à
+   * l'examen technique. L'examen macroscopique est gardé ; l'ancien examen
+   * technique et l'ancien compte rendu restent dans l'historique.
+   */
+  async demanderRecoupe(id: string, motif: string, token?: string): Promise<AnapathRequestResponse> {
+    const request = await this.findOneEntity(id);
+    this.exigerRetourPossible(request);
+    const m = (motif ?? '').trim();
+    if (!m) throw new BadRequestException('Motif de la recoupe requis');
+    await this.ajouterHistorique(request, 'RECOUPE', token, { motif: m });
+    request.examenTechnique = null;
+    this.viderCompteRendu(request);
+    request.statut = Statut.EN_COURS;
+    const saved = await this.anapathRepository.save(request);
+    await this.propagerStatutVersPrescription(saved, token);
+    await this.notifierRetourTechnicien(saved, 'Recoupe demandée', m);
+    return this.toResponse(saved);
+  }
+
+  /**
+   * Reprélèvement (médecin, au compte rendu ou à la relecture) : l'examen
+   * repart à l'examen macroscopique. Le service prescripteur est prévenu avec
+   * le motif et, si le patient doit revenir, la date du rendez-vous.
+   */
+  async demanderReprelevement(
+    id: string,
+    motif: string,
+    rdvDate: string | undefined,
+    token?: string,
+  ): Promise<AnapathRequestResponse> {
+    const request = await this.findOneEntity(id);
+    this.exigerRetourPossible(request);
+    const m = (motif ?? '').trim();
+    if (!m) throw new BadRequestException('Motif du reprélèvement requis');
+    const rdv = (rdvDate ?? '').trim() || null;
+    await this.ajouterHistorique(request, 'REPRELEVEMENT', token, { motif: m, rdvDate: rdv });
+    request.examenTechnique = null;
+    request.examenMacroscopique = null;
+    if (request.typeExamen === 'FCV_PAP') request.examenSpeculum = null;
+    this.viderCompteRendu(request);
+    request.statut = Statut.EN_COURS;
+    const saved = await this.anapathRepository.save(request);
+    if (token && saved.prescriptionId && saved.demandeId) {
+      const [a, mo, j] = (rdv ?? '').slice(0, 10).split('-');
+      const texte = rdv && j ? `${m} — rendez-vous du patient le ${j}/${mo}/${a}` : m;
+      await this.prescriptionClient.updateDemandeStatut(token, saved.prescriptionId, saved.demandeId, 'REPRELEVEMENT', texte);
+    }
+    await this.notifierRetourTechnicien(saved, 'Reprélèvement demandé', m);
+    return this.toResponse(saved);
+  }
+
+  /**
+   * Relecture (biologiste / médecin / technicien) d'un compte rendu validé :
+   * écrit une DEUXIÈME version du résultat. L'ancienne version reste dans
+   * l'historique, telle quelle.
+   */
+  async relire(
+    id: string,
+    dto: { resultatDetails?: string; resultatConclusion?: string },
+    token?: string,
+  ): Promise<AnapathRequestResponse> {
+    const request = await this.findOneEntity(id);
+    if (request.statut !== Statut.VALIDE && request.statut !== Statut.ARCHIVE) {
+      throw new BadRequestException('La relecture concerne un compte rendu déjà validé');
+    }
+    const details = (dto.resultatDetails ?? '').trim();
+    const conclusion = (dto.resultatConclusion ?? '').trim();
+    if (!details && !conclusion) throw new BadRequestException('Le nouveau compte rendu est vide');
+    const par = await this.ajouterHistorique(request, 'RELECTURE', token, {});
+    request.resultatDetails = details;
+    request.resultatConclusion = conclusion;
+    request.validatedByName = par ?? request.validatedByName;
+    request.validatedAt = new Date();
+    this.syncResultatFields(request);
+    const saved = await this.anapathRepository.save(request);
+    // Le prescripteur est prévenu qu'un nouveau résultat est disponible.
+    await this.propagerStatutVersPrescription(saved, token);
+    return this.toResponse(saved);
+  }
+
+  private async notifierRetourTechnicien(request: AnapathRequest, titre: string, motif: string): Promise<void> {
+    try {
+      const nomPatient = await this.nomPatientActuel(request.patientId, request.patientInfo);
+      await this.notificationService.createNotification({
+        type: NotificationType.PATIENT_PRET_EXAMEN_TECHNIQUE,
+        title: `${titre} — ${nomPatient}`,
+        message: `Motif : ${motif}`,
+        priority: 'high',
+        source: 'Anapath',
+        metadata: {
+          anapathRequestId: request.id,
+          anapathId: request.anapathId,
+          recipientRole: 'technicien',
+        },
+      });
+    } catch (e) {
+      console.warn(`Notification « ${titre} » ignorée pour ${request.anapathId}:`, e);
+    }
   }
 
   /**

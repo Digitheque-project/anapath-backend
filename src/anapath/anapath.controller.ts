@@ -952,7 +952,13 @@ export class AnapathController {
     @CurrentUser() user: AuthenticatedUser,
     @CurrentToken() token: string,
   ) {
-    if (dto.statut === Statut.ANNULEE && !user.permissions.includes('anapath:cancel')) {
+    // Arrêter un examen : permission anapath:cancel, ou rôle Major / Technicien
+    // (décision du CHU, 20/12/2026).
+    if (
+      dto.statut === Statut.ANNULEE &&
+      !user.permissions.includes('anapath:cancel') &&
+      !/major|technicien/i.test(user.roleName ?? '')
+    ) {
       throw new ForbiddenException('Permission refusée');
     }
     // Seul le pathologiste valide un examen (statut VALIDE) : contrôle par
@@ -1030,6 +1036,76 @@ export class AnapathController {
     @CurrentToken() token: string,
   ) {
     return this.anapathService.validerExamenTechnique(id, dto, token);
+  }
+
+  @Permissions('anapath:update')
+  @Patch(':id/examen-macroscopique')
+  @ApiOperation({ summary: "Valider l'examen macroscopique (technicien) — étape avant l'examen technique, pour tous les examens" })
+  @ApiParam({ name: 'id', description: 'UUID de la demande' })
+  @ApiBody({ type: UpdateExamenTechniqueDto })
+  @Header('Content-Type', 'application/json; charset=utf-8')
+  validerExamenMacroscopique(
+    @Param('id') id: string,
+    @Body() dto: UpdateExamenTechniqueDto,
+    @CurrentToken() token: string,
+  ) {
+    return this.anapathService.validerExamenMacroscopique(id, dto, token);
+  }
+
+  /** Médecin (pathologiste / biologiste) : recoupe ou reprélèvement. */
+  private exigerMedecin(user: AuthenticatedUser): void {
+    const ok =
+      /patholog|biolog|m[ée]decin/i.test(user.roleName ?? '') ||
+      user.permissions.includes('anapath:validate');
+    if (!ok) throw new ForbiddenException('Réservé au médecin');
+  }
+
+  @Permissions('anapath:read')
+  @Post(':id/recoupe')
+  @ApiOperation({ summary: "Demander une recoupe (médecin) — retour à l'examen technique, rien n'est effacé (historique)" })
+  @HttpCode(200)
+  @Header('Content-Type', 'application/json; charset=utf-8')
+  demanderRecoupe(
+    @Param('id') id: string,
+    @Body() body: { motif?: string },
+    @CurrentUser() user: AuthenticatedUser,
+    @CurrentToken() token: string,
+  ) {
+    this.exigerMedecin(user);
+    return this.anapathService.demanderRecoupe(id, body?.motif ?? '', token);
+  }
+
+  @Permissions('anapath:read')
+  @Post(':id/reprelevement')
+  @ApiOperation({ summary: "Demander un reprélèvement (médecin) — retour à l'examen macroscopique ; le prescripteur reçoit le motif et la date du rendez-vous" })
+  @HttpCode(200)
+  @Header('Content-Type', 'application/json; charset=utf-8')
+  demanderReprelevement(
+    @Param('id') id: string,
+    @Body() body: { motif?: string; rdvDate?: string },
+    @CurrentUser() user: AuthenticatedUser,
+    @CurrentToken() token: string,
+  ) {
+    this.exigerMedecin(user);
+    return this.anapathService.demanderReprelevement(id, body?.motif ?? '', body?.rdvDate, token);
+  }
+
+  @Permissions('anapath:read')
+  @Post(':id/relecture')
+  @ApiOperation({ summary: "Relecture d'un compte rendu validé — écrit une deuxième version, l'ancienne reste dans l'historique" })
+  @HttpCode(200)
+  @Header('Content-Type', 'application/json; charset=utf-8')
+  relire(
+    @Param('id') id: string,
+    @Body() body: { resultatDetails?: string; resultatConclusion?: string },
+    @CurrentUser() user: AuthenticatedUser,
+    @CurrentToken() token: string,
+  ) {
+    const ok =
+      /patholog|biolog|m[ée]decin|technicien/i.test(user.roleName ?? '') ||
+      user.permissions.includes('anapath:validate');
+    if (!ok) throw new ForbiddenException('Relecture réservée au biologiste, au médecin et au technicien');
+    return this.anapathService.relire(id, body ?? {}, token);
   }
 
   @Permissions('anapath:validate')
