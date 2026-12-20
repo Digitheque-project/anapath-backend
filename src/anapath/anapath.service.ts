@@ -670,6 +670,8 @@ export class AnapathService {
 
   private exigerRetourPossible(request: AnapathRequest): void {
     const permis: Statut[] = [
+      // Cytoponction, étape du diagnostic (20/12/2026, demande du CHU).
+      Statut.EN_ATTENTE_DIAGNOSTIC,
       Statut.EN_ATTENTE_PATHOLOGUE,
       Statut.EN_ATTENTE_VALIDATION,
       Statut.VALIDE,
@@ -691,6 +693,13 @@ export class AnapathService {
     const m = (motif ?? '').trim();
     if (!m) throw new BadRequestException('Motif de la recoupe requis');
     await this.ajouterHistorique(request, 'RECOUPE', token, { motif: m });
+    // À l'étape du diagnostic (cytoponction) : rien n'a encore été fait après le
+    // prélèvement ; la demande reste au diagnostic, le technicien est prévenu.
+    if (request.statut === Statut.EN_ATTENTE_DIAGNOSTIC) {
+      const gardee = await this.anapathRepository.save(request);
+      await this.notifierRetourTechnicien(gardee, 'Recoupe demandée', m);
+      return this.toResponse(gardee);
+    }
     request.examenTechnique = null;
     this.viderCompteRendu(request);
     request.statut = Statut.EN_COURS;
@@ -717,11 +726,16 @@ export class AnapathService {
     if (!m) throw new BadRequestException('Motif du reprélèvement requis');
     const rdv = (rdvDate ?? '').trim() || null;
     await this.ajouterHistorique(request, 'REPRELEVEMENT', token, { motif: m, rdvDate: rdv });
+    // À l'étape du diagnostic (cytoponction) : la demande reste au diagnostic, en
+    // attendant le nouveau prélèvement ; le prescripteur est prévenu comme ailleurs.
+    const auDiagnostic = request.statut === Statut.EN_ATTENTE_DIAGNOSTIC;
+    if (!auDiagnostic) {
     request.examenTechnique = null;
     request.examenMacroscopique = null;
     if (request.typeExamen === 'FCV_PAP') request.examenSpeculum = null;
     this.viderCompteRendu(request);
     request.statut = Statut.EN_COURS;
+    }
     const saved = await this.anapathRepository.save(request);
     if (token && saved.prescriptionId && saved.demandeId) {
       const [a, mo, j] = (rdv ?? '').slice(0, 10).split('-');
