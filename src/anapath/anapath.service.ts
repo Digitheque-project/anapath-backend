@@ -378,11 +378,12 @@ export class AnapathService {
         request.resultatConclusion;
     }
 
+    // Un écran resté ouvert pendant une recoupe ne doit pas remettre l'ancien statut.
     if (
-      updateDto.statut === Statut.VALIDE &&
+      (updateDto.statut === Statut.VALIDE || updateDto.statut === Statut.EN_ATTENTE_VALIDATION) &&
       (statutAvant === Statut.EN_COURS || statutAvant === Statut.EN_ATTENTE_DIAGNOSTIC)
     ) {
-      throw new ForbiddenException("Validation impossible : l'examen technique n'est pas encore validé");
+      throw new ForbiddenException("Résultat impossible : l'examen technique n'est pas encore validé");
     }
     if (updateDto.statut !== undefined) request.statut = updateDto.statut;
     if (updateDto.prelevement !== undefined) request.prelevement = updateDto.prelevement;
