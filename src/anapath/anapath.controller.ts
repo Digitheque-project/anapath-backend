@@ -961,22 +961,21 @@ export class AnapathController {
     ) {
       throw new ForbiddenException('Permission refusée');
     }
-    // Seul le pathologiste valide un examen (statut VALIDE) : contrôle par
-    // nom de rôle ou permission dédiée — le front masque déjà le bouton.
+    // Validation d'un examen (statut VALIDE) : pathologiste, permission dédiée
+    // ou technicien (demande des équipes, 21/12/2026).
     if (dto.statut === Statut.VALIDE) {
       const isPathologiste =
         /patholog/i.test(user.roleName ?? '') ||
         user.permissions.includes('anapath:validate');
-      if (!isPathologiste) {
-        throw new ForbiddenException('Validation réservée au pathologiste');
+      if (!isPathologiste && !isTechnicienUser(user)) {
+        throw new ForbiddenException('Validation réservée au pathologiste et au technicien');
       }
     }
     return this.anapathService.update(id, dto, token);
   }
 
-  // Saisie/auto-save du résultat : réservée aux SECRÉTAIRES et au PATHOLOGISTE
-  // (nom de rôle ou permission anapath:observation:write). Le technicien et le
-  // major sont refusés — la saisie ne leur est même pas affichée côté front.
+  // Saisie/auto-save du résultat : secrétaire, pathologiste et technicien
+  // (21/12/2026), ou permission anapath:observation:write. Le major est refusé.
   @Patch(':id/resultat')
   @ApiOperation({ summary: "Enregistrer (auto-save) le résultat et la conclusion d'examen — transcription" })
   @ApiParam({ name: 'id', description: 'UUID de la demande' })
@@ -992,9 +991,10 @@ export class AnapathController {
   ) {
     const autorise =
       /secretair|patholog/i.test(user.roleName ?? '') ||
+      isTechnicienUser(user) ||
       user.permissions.includes('anapath:observation:write');
     if (!autorise) {
-      throw new ForbiddenException('Saisie du résultat réservée aux secrétaires et au pathologiste');
+      throw new ForbiddenException('Saisie du résultat réservée au secrétariat, au technicien et au pathologiste');
     }
     // Compte rendu déjà validé : seul le pathologiste peut le corriger
     // (19/12/2026) — la version corrigée remplace l'ancienne.

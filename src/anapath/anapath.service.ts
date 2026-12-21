@@ -378,6 +378,12 @@ export class AnapathService {
         request.resultatConclusion;
     }
 
+    if (
+      updateDto.statut === Statut.VALIDE &&
+      (statutAvant === Statut.EN_COURS || statutAvant === Statut.EN_ATTENTE_DIAGNOSTIC)
+    ) {
+      throw new ForbiddenException("Validation impossible : l'examen technique n'est pas encore validé");
+    }
     if (updateDto.statut !== undefined) request.statut = updateDto.statut;
     if (updateDto.prelevement !== undefined) request.prelevement = updateDto.prelevement;
     if (updateDto.motifAnnulation !== undefined) request.motifAnnulation = updateDto.motifAnnulation;
@@ -442,6 +448,11 @@ export class AnapathService {
     // passe par la relecture, qui écrit une deuxième version.
     if (request.statut === Statut.VALIDE || request.statut === Statut.ARCHIVE) {
       throw new ForbiddenException('Compte rendu validé : passez par la relecture pour écrire une nouvelle version');
+    }
+
+    // Les étapes se suivent : pas de résultat avant l'examen technique (21/12/2026).
+    if (request.statut === Statut.EN_COURS || request.statut === Statut.EN_ATTENTE_DIAGNOSTIC) {
+      throw new ForbiddenException("Résultat impossible : l'examen technique n'est pas encore validé");
     }
 
     if (dto.resultatDetails !== undefined) request.resultatDetails = dto.resultatDetails;
